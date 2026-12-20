@@ -165,3 +165,8 @@ cython_debug/
 .idea/
 .agent
 AGENTS.md
+
+# Desktop app
+/node_modules/
+/release/
+.DS_Store

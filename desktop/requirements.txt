@@ -1,0 +1,11 @@
+# Dependencies tested with the desktop app. Windows embeds pinned wheels separately.
+certifi==2026.11.20
+cffi==2.1.1
+curl_cffi==0.17.1
+pillow==13.0.0
+pycparser==3.12
+pycryptodome==4.8.0
+PyYAML==6.0.5
+pyinstaller==6.22.3; sys_platform == "darwin"
+pyinstaller-hooks-contrib==2026.11; sys_platform == "darwin"
+setuptools==84.2.1; sys_platform == "darwin"

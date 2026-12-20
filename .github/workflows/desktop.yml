@@ -1,0 +1,75 @@
+name: Desktop builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'src/**'
+      - 'package*.json'
+      - 'pyproject.toml'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: win
+            python: .venv/Scripts/python.exe
+          - runner: macos-15
+            target: mac
+            python: .venv/bin/python
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        shell: bash
+        run: |
+          python -m venv .venv
+          ${{ matrix.python }} -m pip install -r desktop/requirements.txt -e .
+          npm ci
+      - name: Offline tests
+        shell: bash
+        run: |
+          ${{ matrix.python }} desktop/engine/test_worker.py
+          npm test
+      - name: Build
+        run: npm run package:${{ matrix.target }}
+      - name: Install and launch on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item 'release/*-Setup.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'JMComic Test'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Installer failed with code $($process.ExitCode)" }
+          node desktop/tests/smoke.cjs "$target/JMComic.exe"
+      - name: Launch on macOS
+        if: runner.os == 'macOS'
+        run: node desktop/tests/smoke.cjs release/mac-arm64/JMComic.app/Contents/MacOS/JMComic
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JMComic-${{ matrix.target }}
+          path: |
+            release/*.dmg
+            release/*-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

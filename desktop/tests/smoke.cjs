@@ -1,0 +1,105 @@
+// Run against a pristine development or packaged app. No remote requests.
+const { _electron } = require('playwright')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
+const { Resvg } = require('@resvg/resvg-js')
+
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'jm-smoke-'))
+const executablePath = process.argv[2] ? path.resolve(process.argv[2]) : undefined
+const file = path.join(data, 'tasks.json')
+
+async function launch(test) {
+  const args = ['--user-data-dir=' + data]
+  if (!executablePath) args.push('.')
+  const app = await _electron.launch({ args, executablePath, timeout: 60000 })
+  const errors = []
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(12000)
+    page.on('pageerror', e => errors.push(e.message))
+    await page.locator('h1').waitFor()
+    assert.equal(fs.realpathSync(await app.evaluate(({ app }) => app.getPath('userData'))), fs.realpathSync(data))
+    assert.match(await page.evaluate(() => window.jm.check()), /^\d+\.\d+\.\d+/)
+    await test(page, app)
+    assert.deepEqual(errors, [])
+  } finally { await app.close() }
+}
+
+async function checkEmpty(page, app) {
+  await page.getByText('还没有下载任务').waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  if (process.env.JM_SCREENSHOT) await page.screenshot({ path: process.env.JM_SCREENSHOT, scale: 'css' })
+  await page.getByText('批量添加').click()
+  await page.locator('textarea').fill('abc')
+  await page.locator('dialog .primary').click()
+  await page.getByText(/无法识别/).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByTitle('切换深色模式').click()
+  await page.locator('html[data-theme=dark]').waitFor()
+  await page.getByText('设置', { exact: true }).click()
+  await page.getByText(/自检通过/).waitFor()
+  await page.getByLabel('图片格式').selectOption('webp')
+  await page.getByLabel('并行任务').selectOption('1')
+  await page.waitForFunction(async () => (await window.jm.state()).settings.parallel === 1)
+  const win = await app.browserWindow(page)
+  await win.evaluate(window => window.setSize(920, 650))
+  await page.getByText('下载中心', { exact: true }).first().click()
+  await page.locator('.hero').waitFor()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.page').scrollHeight <= innerHeight))
+}
+
+async function checkBooks(page, app) {
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  await page.getByTitle('隐藏作品信息').click()
+  await page.locator('.task h3').getByText('JM123').waitFor()
+  assert.equal(await page.locator('.task img').count(), 0)
+  await page.getByTitle('显示作品信息').click()
+  await page.locator('.task h3').getByText('本地测试').waitFor()
+  await page.getByTitle('收藏', { exact: true }).click()
+  await page.getByText('我的收藏').click()
+  await page.waitForFunction(() => document.querySelector('.cover img')?.naturalWidth > 0)
+  await page.getByRole('button', { name: '阅读 本地测试' }).click()
+  await page.waitForFunction(() => document.querySelector('.canvas img')?.naturalWidth > 0)
+  await page.keyboard.press('ArrowRight')
+  await page.getByText('2 / 2').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByText('阅读历史').click()
+  await page.getByText('读到第 2 页').waitFor()
+  const output = path.join(data, 'example.cbz')
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, output)
+  await page.getByTitle('导出 CBZ').click()
+  await page.getByText(/已导出 CBZ/).waitFor()
+  assert.equal(fs.readFileSync(output).subarray(0, 2).toString(), 'PK')
+  await page.getByText('下载中心', { exact: true }).first().click()
+  await page.getByTitle('移除任务').click()
+  await page.locator('dialog .danger').click()
+  await page.getByText('还没有下载任务').waitFor()
+}
+
+async function main() {
+  await launch(checkEmpty)
+  const state = JSON.parse(fs.readFileSync(file))
+  assert.equal(state.settings.format, 'webp')
+  const directory = path.join(data, '图片 100%', 'JM123')
+  const png = new Resvg(fs.readFileSync('desktop/assets/mark.svg')).render().asPng()
+  for (const chapter of ['00001', '00002']) {
+    fs.mkdirSync(path.join(directory, chapter), { recursive: true })
+    fs.writeFileSync(path.join(directory, chapter, '00001.png'), png)
+  }
+  state.tasks.push({
+    key: randomUUID(), id: '123', kind: 'album', directory, title: '本地测试', author: 'Test',
+    status: 'done', page: 0, created: Date.now(), total: 2, done: 2, chapters: 2, size: png.length * 2,
+  })
+  fs.writeFileSync(file, JSON.stringify(state))
+  await launch(checkBooks)
+  assert.equal(JSON.parse(fs.readFileSync(file)).tasks.length, 0)
+  assert(fs.existsSync(path.join(directory, '00001/00001.png')))
+  console.log('OK: startup, engine, batch validation, settings, privacy, library, reader, CBZ, removal')
+}
+main().catch(err => { console.error(err); process.exitCode = 1 })
+  .finally(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }))
