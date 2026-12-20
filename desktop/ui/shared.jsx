@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { X, ChevronDown } from 'lucide-react'
 
 export const AppContext = createContext(null)
@@ -31,18 +31,28 @@ export function Select({ value, options, onChange, label, className = '' }) {
   </label>
 }
 
-export function Dialog({ title, children, onClose }) {
+export function Cover({ item }) {
+  const [firstPage, setFirstPage] = useState(false)
+  if (item.private || (!item.cover && item.status !== 'done')) return null
+  return <img loading="lazy" src={'jm-page://' + item.key + (firstPage ? '/0' : '/cover')} alt=""
+    onError={event => {
+      if (!firstPage && item.status === 'done') setFirstPage(true)
+      else event.target.hidden = true
+    }} />
+}
+
+export function Dialog({ title, children, onClose, busy = false }) {
   const ref = useRef(null)
   useEffect(() => {
     const element = ref.current
     element.showModal()
     return () => element.close()
   }, [])
-  return <dialog ref={ref} aria-label={title} onCancel={onClose} onClick={e => {
-    if (e.target === ref.current) onClose()
+  return <dialog ref={ref} aria-label={title} onCancel={e => busy ? e.preventDefault() : onClose()} onClick={e => {
+    if (!busy && e.target === ref.current) onClose()
   }}>
     <section className="dialog-body">
-      <div className="line"><h2>{title}</h2><IconButton icon={X} label="关闭" onClick={onClose} /></div>
+      <div className="line"><h2>{title}</h2>{!busy && <IconButton icon={X} label="关闭" onClick={onClose} />}</div>
       {children}
     </section>
   </dialog>

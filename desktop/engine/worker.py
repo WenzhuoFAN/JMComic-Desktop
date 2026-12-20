@@ -3,6 +3,7 @@ import errno
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import redirect_stdout
+from copy import copy
 from pathlib import Path
 import re
 import sys
@@ -74,13 +75,58 @@ def ensure_directory(directory):
         raise TaskError("任务目录中有链接，请选择其他保存位置。")
 
 
-def valid_image(path):
+def valid_image(path, formats=("JPEG", "PNG", "WEBP", "GIF")):
     try:
-        with Image.open(path, formats=["JPEG", "PNG", "WEBP", "GIF"]) as image:
+        with Image.open(path, formats=formats) as image:
             image.load()  # Header checks alone can miss interrupted files.
         return True
     except (OSError, ValueError, SyntaxError):
         return False
+
+
+def cached_cover(target):
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise TaskError("封面路径不可用，请检查下载目录。")
+    return target.is_file() and valid_image(target, ("JPEG",))
+
+
+def save_cover(client, album_id, target):
+    with NamedTemporaryFile(dir=target.parent, prefix=".jm-", suffix=".jpg", delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        client.download_album_cover(album_id, str(tmp), size="_3x4")
+        if not valid_image(tmp, ("JPEG",)):
+            raise TaskError("未收到有效的漫画封面。")
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def try_cover(client, album_id, target, send):
+    # The optional cover must not hold up pages or change their retry policy.
+    try:
+        if not cached_cover(target):
+            preview = copy(client)
+            preview.postman = client.postman.copy()
+            preview["timeout"] = 5
+            preview.retry_times = 0
+            save_cover(preview, album_id, target)
+    except Exception:
+        return  # The library falls back to the first page.
+    send("cover")
+
+
+def cover_only(task, send):
+    target = Path(task["directory"]) / "cover.jpg"
+    ensure_directory(target.parent)
+    if not cached_cover(target):
+        client = create_client(task["client"])
+        album_id = task["id"]
+        if task["kind"] == "photo":
+            chapter = client.get_photo_detail(task["id"], fetch_album=False, fetch_scramble_id=False)
+            album_id = chapter.album_id
+        save_cover(client, album_id, target)
+    send("cover")
 
 
 def save_page(client, page, folder, output_format):
@@ -138,8 +184,10 @@ def download(task, send):
     send("meta", title=detail.name, author=detail.author, chapters=len(chapters))
 
     done = 0
+    preview = ThreadPoolExecutor(max_workers=1)
     pool = ThreadPoolExecutor(max_workers=task["threads"])
     try:
+        preview.submit(try_cover, client, detail.album_id, root / "cover.jpg", send)
         for index, chapter in enumerate(chapters, 1):
             client.check_photo(chapter)
             if not len(chapter):
@@ -161,6 +209,7 @@ def download(task, send):
                 send("progress", done=done, total=total, chapter=name)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+        preview.shutdown(wait=True)
     if not done or done != total:
         raise TaskError("部分图片未下载，请重试以补齐缺失的页面。")
     send("done", done=done, total=total)
@@ -207,6 +256,8 @@ def main(args, stdin, stdout):
             if args == ["--self-test"]:
                 self_test()
                 send("ready", version=jm.__version__)
+            elif args == ["--cover-only"]:
+                cover_only(parse_task(stdin.readline()), send)
             else:
                 download(parse_task(stdin.readline()), send)
         except Exception as exc:

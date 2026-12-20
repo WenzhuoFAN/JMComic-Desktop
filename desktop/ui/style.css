@@ -77,7 +77,7 @@ nav button.selected { background: var(--pale); color: var(--accent); font-weight
 nav button.selected svg { stroke-width: 2.2; }
 nav button b { margin-left: auto; font-size: 11px; }
 .space { flex: 1; }
-.storage { flex-direction: column; align-items: stretch; color: var(--text); margin: 4px 13px 23px; gap: 10px; font-size: 13px; }
+.storage { flex-direction: column; align-items: stretch; color: var(--text); margin: 4px 13px 14px; gap: 10px; font-size: 13px; }
 .storage .line { justify-content: flex-start; gap: 9px; }
 .storage .line svg:last-child { margin-left: auto; color: var(--soft); }
 .storage:hover .line { color: var(--accent); }
@@ -94,7 +94,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .page { flex: 1; padding: 0 var(--gutter) 32px; display: flex; flex-direction: column; gap: 26px; overflow-y: auto; }
 .hero { position: relative; isolation: isolate; overflow: hidden; border-radius: 19px; padding: 0 clamp(24px,2.65vw,46px); display: flex; flex-direction: column; justify-content: center; align-items: flex-start; min-height: clamp(202px,18.4vw,270px); background: linear-gradient(105deg,#edeeff,#e8e9ff); color: #262542; }
 .hero::before, .hero::after { content: ''; position: absolute; z-index: -1; inset: 0; pointer-events: none; }
-.hero::before { background: url('../assets/reading.png') right bottom / auto 100% no-repeat; mask-image: linear-gradient(to left, black 29%, transparent 52%); }
+.hero::before { left: auto; aspect-ratio: 2; height: 100%; max-width: 55%; background: url('../assets/reading.png') right center / auto 100% no-repeat; mask-image: linear-gradient(to right, transparent, #000 39%); }
 .hero::after { box-shadow: inset 0 0 0 1px #5957bf0b; border-radius: inherit; }
 .hero h2 { font-size: clamp(21px,1.95vw,26px); line-height: 1.3; font-weight: 680; letter-spacing: .3px; }
 .entry { width: 61%; display: flex; align-items: center; gap: 10px; margin: 22px 0 17px; }
@@ -119,7 +119,7 @@ i { display: inline-block; width: 1px; height: 13px; margin: 0 9px; background: 
 .hero-tools .select svg { color: inherit; right: 0; }
 option { background: var(--panel); color: var(--ink); }
 [data-theme="dark"] .hero { background: linear-gradient(100deg,#2c2a4a,#373668); color: var(--ink); }
-[data-theme="dark"] .hero::before { filter: brightness(.74) saturate(.9); }
+[data-theme="dark"] .hero::before { filter: brightness(.82) saturate(.94); }
 [data-theme="dark"] .hero-tools, [data-theme="dark"] .hero-tools button { color: #cccdf1; }
 [data-theme="dark"] .input-area { background: #1e1e35; border-color: #514e7e; }
 [data-theme="dark"] .input-area input { color: var(--ink); }
@@ -220,7 +220,7 @@ dialog::backdrop { background: #17193744; backdrop-filter: blur(4px); }
   .row-tools .icon { width: 29px; }
   .tabs { gap: 16px; }
   .toolbar { padding: 0 16px; }
-  .hero::before { mask-image: linear-gradient(to left, black 25%, transparent 49%); }
+  .hero::before { mask-image: linear-gradient(to right, transparent, #000 46%); }
 }
 @media (max-height: 725px) {
   .top { height: 76px; }
@@ -230,4 +230,55 @@ dialog::backdrop { background: #17193744; backdrop-filter: blur(4px); }
   .toolbar { height: 56px; }
   .empty img { width: 120px; }
   .empty { padding-bottom: 24px; }
+}
+.move-folder { margin: 0 6px 16px; padding: 7px; color: var(--text); justify-content: flex-start; gap: 9px; border-radius: 9px; font-size: 13px; }
+.move-folder:hover { color: var(--accent); background: var(--pale); }
+dialog { app-region: no-drag; }
+.move-summary { display: grid; gap: 10px; margin-top: 18px; padding: 16px; background: var(--surface); color: var(--soft); border-radius: 14px; font-size: 12px; }
+.move-summary strong { display: block; color: var(--ink); font-weight: 520; font-size: 14px; user-select: text; overflow-wrap: anywhere; }
+.move-summary svg { color: var(--accent); }
+.progress-line { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text); }
+.progress-line .bar { flex: 1; height: 8px; }
+
+/* The native macOS visual effect sits below the transparent web view. */
+.mac {
+  --glass-bg: #f5f7ffd1;
+  --glass-side: #f4f5ff63;
+  --glass-card: #ffffffa8;
+  --glass-edge: #ffffffdf;
+  --glass-light: #ffffffda;
+  --glass-shade: #67698920;
+}
+.mac[data-theme=dark] {
+  --glass-bg: #141522c2;
+  --glass-side: #17172c66;
+  --glass-card: #2c2d40a3;
+  --glass-edge: #f4f4ff1c;
+  --glass-light: #ffffff17;
+  --glass-shade: #09091a30;
+}
+.mac body { background: transparent; }
+.mac .shell { background: linear-gradient(126deg,#9691ff19,transparent 53%,#918afa15); }
+.mac main {
+  background: radial-gradient(ellipse at 26% 0%,#aaa4ff24,transparent 60%),var(--glass-bg);
+  box-shadow: inset 1px 0 var(--glass-edge);
+}
+.mac aside { background: var(--glass-side); border-color: var(--glass-shade); }
+.mac .panel, .mac .top-actions button, .mac .library .search, .mac .sort select, .mac nav button.selected {
+  background: linear-gradient(130deg, var(--glass-card), color-mix(in srgb, var(--glass-card) 68%, transparent));
+  border: 1px solid var(--glass-edge);
+  box-shadow: 0 4px 16px var(--glass-shade), inset 0 1px var(--glass-light);
+  backdrop-filter: blur(22px) saturate(135%);
+}
+.mac nav button.selected { background-color: color-mix(in srgb, var(--accent) 23%, transparent); padding-left: 16px; border-radius: 14px; }
+.mac .hero { box-shadow: 0 6px 17px var(--glass-shade); }
+.mac .hero::after { box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 2px 2px var(--glass-light); }
+.mac .entry .input-area { background: color-mix(in srgb, var(--panel) 71%, transparent); backdrop-filter: blur(18px); border-color: var(--glass-edge); }
+.mac .entry .primary { box-shadow: 0 4px 12px #5644e43b, inset 0 1px 2px #ffffff87; }
+.mac .entry .input-area:focus-within { border-color: var(--accent); }
+.mac .top-actions button:hover { background-color: var(--pale); }
+.mac .bar { background: color-mix(in srgb, var(--soft) 21%, transparent); }
+@media (prefers-reduced-transparency: reduce) {
+  .mac main, .mac body { background: var(--bg); }
+  .mac aside, .mac .panel { background: var(--panel); }
 }

@@ -78,6 +78,13 @@ async function folderSize(directory) {
   return (await scan(directory)).bytes
 }
 
+async function readCover(directory) {
+  await checkDirectory(directory)
+  const result = await inspectPage(path.join(directory, 'cover.jpg'), true)
+  if (!result) throw new Error('无法读取漫画封面，请检查文件是否有效')
+  return result
+}
+
 async function readPage(directory, relative) {
   const match = typeof relative === 'string' && pageName.exec(relative)
   if (!match) throw new Error('无效的漫画页路径')
@@ -120,4 +127,4 @@ async function exportCbz(directory, absoluteDestination) {
   }
 }
 
-module.exports = { listPages, readPage, exportCbz, folderSize }
+module.exports = { listPages, readPage, readCover, exportCbz, folderSize }

@@ -90,11 +90,27 @@ class Queue {
     this.state = readState(file, folder)
   }
 
-  save() {
+  persist(snapshot) {
     clearTimeout(this.timer)
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(snapshot), { mode: 0o600 })
+    fs.renameSync(this.file + '.tmp', this.file)
+  }
+
+  relocate(source, destination) {
+    if (this.active.size || this.state.settings.folder !== source) throw Error('任务或目录已更改，请重新选择位置')
+    const next = {
+      settings: { ...this.state.settings, folder: destination },
+      tasks: this.state.tasks.map(item => path.relative(source, path.dirname(item.directory)) === ''
+        ? { ...item, directory: path.join(destination, path.basename(item.directory)) } : item),
+    }
+    // Only switch in-memory paths once the new task list is durable.
+    this.persist(next)
+    this.state = next
+  }
+
+  save() {
     try {
-      fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.state), { mode: 0o600 })
-      fs.renameSync(this.file + '.tmp', this.file)
+      this.persist(this.state)
       this.notify(this.state)
     } catch {
       this.notify({ ...this.state, warning: '未能保存任务记录，请检查磁盘空间和权限' })
@@ -186,6 +202,8 @@ class Queue {
           item.title = event.title
           item.author = event.author
           item.chapters = event.chapters
+        } else if (event.type === 'cover') {
+          item.cover = true
         } else if (['done', 'progress'].includes(event.type)) {
           item.done = event.done
           item.total = event.total

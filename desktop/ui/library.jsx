@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Search, BookOpen, Heart, FolderOpen, FileArchive, History, ArrowLeft, ChevronLeft, ChevronRight, Expand, Shrink } from 'lucide-react'
-import { useApp, jm, taskTitle, date, Empty, IconButton, match, Select } from './shared'
+import { useApp, jm, taskTitle, date, Empty, IconButton, match, Select, Cover } from './shared'
 
 const filters = {
   shelf: [BookOpen, '书架还是空的', '下载完成的漫画会自动出现在这里。', t => true],
@@ -32,7 +32,7 @@ export function Library({ view }) {
         <div className="cover">
           <button className="open-book" aria-label={'阅读 ' + taskTitle(item)} onClick={() => read(item)}>
             <BookOpen size={36} />
-            {!item.private && <img src={'jm-page://' + item.key + '/0'} alt="" loading="lazy" onError={e => { e.target.hidden = true }} />}
+            <Cover item={item} />
             <span>{item.lastRead ? '读到第 ' + (item.page + 1) + ' 页' : item.total + ' 页'}</span>
           </button>
           <IconButton icon={Heart} className={item.favorite ? 'favorite' : ''}

@@ -34,7 +34,7 @@ def sample_album(_):
 def sample_response(url, **kwargs):
     stream = io.BytesIO()
     with Image.new("RGB", (24, 24), "green") as image:
-        image.save(stream, "GIF" if url.endswith(".gif") else "PNG")
+        image.save(stream, "GIF" if url.endswith(".gif") else "JPEG" if url.endswith(".jpg") else "PNG")
     return SimpleNamespace(status_code=200, content=stream.getvalue(), url=url)
 
 
@@ -47,7 +47,7 @@ class WorkerTests(unittest.TestCase):
                          directory=str(self.root), format="jpg", client="api")
         # Disable API initialization and make all requests in-memory.
         self.patch(jm.JmApiClient, "after_init")
-        self.patch(jm.JmApiClient, "get_album_detail", side_effect=sample_album)
+        self.albums = self.patch(jm.JmApiClient, "get_album_detail", side_effect=sample_album)
         self.photos = self.patch(jm.JmApiClient, "get_photo_detail", side_effect=sample_photo)
         self.requests = self.patch(jm.CurlCffiPostman, "get", side_effect=sample_response)
         self.patch(jm.CurlCffiPostman, "post", side_effect=AssertionError)
@@ -58,13 +58,13 @@ class WorkerTests(unittest.TestCase):
         self.addCleanup(obj.stop)
         return obj.start()
 
-    def run_task(self, expected=0, **changes):
+    def run_task(self, expected=0, cover_only=False, **changes):
         raw = json.dumps(self.task | changes, ensure_ascii=False).encode("utf-8")
         output = io.BytesIO()
-        status = worker.main([], io.BytesIO(raw + b"\n"), output)
+        status = worker.main(["--cover-only"] if cover_only else [], io.BytesIO(raw + b"\n"), output)
         events = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(status, expected, events)
-        self.assertEqual(events[-1]["type"], "error" if expected else "done")
+        self.assertEqual(events[-1]["type"], "error" if expected else "cover" if cover_only else "done")
         if expected:
             self.assertNotIn("done", [event["type"] for event in events])
         return events
@@ -72,6 +72,8 @@ class WorkerTests(unittest.TestCase):
     def test_album_and_resume(self):
         events = self.run_task()
         self.assertEqual(events[0], dict(type="meta", title="../示例 📚", author="作者", chapters=2))
+        self.assertIn({"type": "cover"}, events[1:-1])
+        self.assertTrue(worker.valid_image(self.root / "cover.jpg"))
         self.assertEqual(events[-1], dict(type="done", done=3, total=3))
         progress = [e for e in events if e["type"] == "progress"]
         self.assertEqual([e["done"] for e in progress], [0, 1, 2, 2, 3])
@@ -81,13 +83,58 @@ class WorkerTests(unittest.TestCase):
                           (self.root / "00002/00001.jpg", "JPEG")):
             with Image.open(path) as image:
                 self.assertEqual(image.format, fmt)
-        self.assertEqual(self.requests.call_count, 3)
-        self.run_task()
-        self.assertEqual(self.requests.call_count, 3)
-        first_page.write_bytes(b"truncated")
+        self.assertEqual(self.requests.call_count, 4)
         self.run_task()
         self.assertEqual(self.requests.call_count, 4)
+        first_page.write_bytes(b"truncated")
+        self.run_task()
+        self.assertEqual(self.requests.call_count, 5)
         self.assertTrue(worker.valid_image(first_page))
+
+    def test_cover_only_skips_album_lookup_and_uses_cache(self):
+        for _ in range(2):
+            self.assertEqual(self.run_task(cover_only=True), [{"type": "cover"}])
+        self.requests.assert_called_once()
+        self.assertTrue(self.requests.call_args.args[0].endswith("/media/albums/123_3x4.jpg"))
+        self.albums.assert_not_called()
+        self.photos.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [self.root / "cover.jpg"])
+        (self.root / "cover.jpg").write_bytes(b"incomplete")
+        self.run_task(cover_only=True)
+        self.assertEqual(self.requests.call_count, 2)
+        with Image.open(self.root / "cover.jpg") as img:
+            self.assertEqual(img.format, "JPEG")
+
+    def test_chapter_cover_uses_parent_id(self):
+        self.run_task(cover_only=True, kind="photo", id="222")
+        self.photos.assert_called_once_with("222", fetch_album=False, fetch_scramble_id=False)
+        self.assertTrue(self.requests.call_args.args[0].endswith("/media/albums/123_3x4.jpg"))
+        self.albums.assert_not_called()
+
+    def test_cover_failure_does_not_block_content(self):
+        def fail_cover(url, **kwargs):
+            if "/media/albums/" in url:
+                return SimpleNamespace(status_code=200, content=b"invalid", url=url)
+            return sample_response(url, **kwargs)
+
+        self.requests.side_effect = fail_cover
+        events = self.run_task(expected=1, cover_only=True)
+        self.assertEqual(len(events), 1)
+        self.assertFalse(list(self.root.iterdir()))
+        self.assertNotIn({"type": "cover"}, self.run_task())
+        self.assertFalse((self.root / "cover.jpg").exists())
+
+    def test_cover_rejects_symlink(self):
+        self.root.mkdir()
+        outside = self.root.parent / "outside.jpg"
+        outside.write_bytes(b"untouched")
+        try:
+            (self.root / "cover.jpg").symlink_to(outside)
+        except OSError:
+            self.skipTest("OS does not allow creating symlinks")
+        self.run_task(expected=1, cover_only=True)
+        self.requests.assert_not_called()
+        self.assertEqual(outside.read_bytes(), b"untouched")
 
     def test_single_chapter_and_formats(self):
         self.patch(jm.JmApiClient, "get_album_detail", return_value=sample_album(None))
@@ -138,11 +185,11 @@ class WorkerTests(unittest.TestCase):
         error = self.run_task(expected=1, threads=1)[-1]["message"]
         self.assertNotIn("private-url", error)
         self.assertIn("网络", error)
-        self.assertEqual(self.requests.call_count, 4)  # First page, second page + two retries.
+        self.assertEqual(self.requests.call_count, 5)  # Cover, first page, second page + two retries.
         self.assertEqual([f.name for f in (self.root / "00001").iterdir()], ["00001.jpg"])
         self.requests.side_effect = sample_response
         self.run_task()
-        self.assertEqual(self.requests.call_count, 6)
+        self.assertEqual(self.requests.call_count, 7)
 
     def test_reject_invalid_bytes(self):
         self.requests.return_value = SimpleNamespace(status_code=200, content=b"not an image")
@@ -156,7 +203,8 @@ class WorkerTests(unittest.TestCase):
         self.photos.side_effect = None
         self.photos.return_value = photo
         self.run_task(expected=1)
-        self.requests.assert_not_called()
+        self.requests.assert_called_once()
+        self.assertIn("/media/albums/", self.requests.call_args.args[0])
 
     def test_bad_input_never_starts_network(self):
         for params in (dict(id="../3"), dict(directory="relative"), dict(threads=True),
@@ -177,7 +225,8 @@ class WorkerTests(unittest.TestCase):
             self.skipTest("OS does not allow creating symlinks")
         self.run_task(expected=1)
         self.assertFalse(list(outside.iterdir()))
-        self.requests.assert_not_called()
+        self.requests.assert_called_once()
+        self.assertIn("/media/albums/", self.requests.call_args.args[0])
 
 
 if __name__ == "__main__":

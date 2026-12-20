@@ -10,6 +10,12 @@ contextBridge.exposeInMainWorld('jm', {
   pick: call('pick'), open: call('open'), add: call('add'), action: call('action'),
   pages: call('pages'), export: call('export'), check: call('check'),
   paste: call('paste'),
+  prepareMove: call('prepareMove'), move: call('move'),
+  onProgress(callback) {
+    const handler = (_, value) => callback(value)
+    ipcRenderer.on('jm:move-progress', handler)
+    return () => ipcRenderer.removeListener('jm:move-progress', handler)
+  },
   onUpdate(callback) {
     const handler = (_, state) => callback(state)
     ipcRenderer.on('jm:state', handler)

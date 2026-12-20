@@ -3,7 +3,7 @@ import {
   Link2, Clipboard, Plus, Layers, ListPlus, Search, Pause, Play, RefreshCcw, BookOpen, FolderOpen,
   Trash2, CircleAlert, X, FileArchive, Heart, ArrowDownToLine, CircleCheck, ListFilter, Clock,
 } from 'lucide-react'
-import { useApp, jm, bytes, match, date, taskTitle, IconButton, Select, Dialog, Empty } from './shared'
+import { useApp, jm, bytes, match, date, taskTitle, IconButton, Select, Dialog, Empty, Cover } from './shared'
 import inbox from '../assets/inbox.svg'
 
 const tabs = [
@@ -101,7 +101,7 @@ function TaskRow({ task, remove }) {
   return <article className={'task ' + task.status}>
     <div className="mini-cover">
       <BookOpen />
-      {ready && !task.private && <img loading="lazy" src={'jm-page://' + key + '/0'} alt="" onError={e => { e.target.hidden = true }} />}
+      <Cover item={task} key={task.status} />
     </div>
     <div className="task-info">
       <div className="task-heading"><h3 title={taskTitle(task)}>{taskTitle(task)}</h3><span className="badge">{task.kind === 'album' ? '整本' : '单章'}</span></div>

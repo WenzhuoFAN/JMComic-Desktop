@@ -3,7 +3,9 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { Queue, runWorker, checkWorker } = require('./queue.cjs')
-const { listPages, readPage, exportCbz, folderSize } = require('./library.cjs')
+const { listPages, readPage, readCover, exportCbz, folderSize } = require('./library.cjs')
+const { planMove, moveLibrary } = require('./move.cjs')
+const { randomUUID } = require('node:crypto')
 
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
@@ -21,6 +23,7 @@ const worker = app.isPackaged
   }
 
 let win, queue, version
+let pendingMove, moving = false
 const pages = new Map()
 const exportsInProgress = new Set()
 if (isWin) app.setAppUserModelId('com.wenzhuofan.jmcomic.desktop')
@@ -32,6 +35,7 @@ function handle(name, fn) {
       return { error: '无法识别请求来源' }
     }
     try {
+      if (moving && !['disk', 'state', 'check'].includes(name)) throw Error('正在移动文件夹，请稍候')
       return { value: await fn(...args) }
     } catch (err) {
       const messages = {
@@ -39,6 +43,7 @@ function handle(name, fn) {
         ENOSPC: '磁盘空间不足',
         EACCES: '无法读写该目录，请检查访问权限',
         EPERM: '文件正在使用或没有读写权限',
+        EEXIST: '目标位置已有同名文件夹，请选择其他位置',
       }
       return { error: messages[err.code] || err.message || '操作失败，请重试' }
     }
@@ -55,14 +60,67 @@ async function servePage(request) {
   try {
     const url = new URL(request.url)
     const item = queue.find(url.hostname)
-    const files = await bookPages(item)
-    const index = Number(url.pathname.slice(1))
-    if (!Number.isInteger(index) || !files[index]) throw Error()
-    const { data, mime } = await readPage(item.directory, files[index])
+    let image
+    if (url.pathname === '/cover') {
+      if (queue.state.settings.privacy) throw Error()
+      image = await readCover(item.directory)
+    } else {
+      const files = await bookPages(item)
+      const index = Number(url.pathname.slice(1))
+      if (!Number.isInteger(index) || !files[index]) throw Error()
+      image = await readPage(item.directory, files[index])
+    }
+    const { data, mime } = image
     return new Response(data, { headers: { 'Content-Type': mime, 'Cache-Control': 'no-store' } })
   } catch {
     return new Response(null, { status: 404 })
   }
+}
+
+function checkIdle() {
+  if (queue.active.size || queue.state.tasks.some(t => t.status === 'queued')) throw Error('请先暂停所有下载，再移动文件夹')
+  if (exportsInProgress.size) throw Error('请等待导出完成，再移动文件夹')
+}
+
+function setupMoves() {
+  handle('prepareMove', async () => {
+    checkIdle()
+    pendingMove = null
+    const source = queue.state.settings.folder
+    const choice = await dialog.showOpenDialog(win, {
+      title: '选择用于存放 JMComic 文件夹的位置', buttonLabel: '选择位置',
+      defaultPath: path.dirname(source), properties: ['openDirectory', 'createDirectory'],
+    })
+    if (choice.canceled) return null
+    const destination = path.join(choice.filePaths[0], 'JMComic')
+    const managed = queue.state.tasks.filter(t => !path.relative(source, path.dirname(t.directory)))
+      .map(t => path.basename(t.directory))
+    const plan = await planMove(source, destination, managed)
+    const token = randomUUID()
+    pendingMove = { plan, token }
+    return { token, source, destination, count: plan.count, bytes: plan.bytes, whole: plan.whole }
+  })
+  handle('move', async token => {
+    checkIdle()
+    if (!pendingMove || pendingMove.token !== token) throw Error('移动计划已失效，请重新选择位置')
+    const { plan } = pendingMove
+    pendingMove = null
+    moving = true
+    let last = 0
+    try {
+      return await moveLibrary(plan, () => {
+        queue.relocate(plan.source, plan.destination)
+        pages.clear()
+      }, (done, total) => {
+        if (Date.now() - last < 100 && done < total) return
+        last = Date.now()
+        win?.webContents.send('jm:move-progress', total ? Math.floor(done * 100 / total) : 100)
+      })
+    } finally {
+      moving = false
+      queue.notify(queue.state)
+    }
+  })
 }
 
 function setTheme(theme) {
@@ -87,6 +145,7 @@ function setup() {
     },
   })
   protocol.handle('jm-page', servePage)
+  setupMoves()
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(false))
   handle('state', () => ({ ...queue.state, version: app.getVersion() }))
   handle('check', async () => {
@@ -163,7 +222,8 @@ function createWindow() {
     width: 1190, height: 798, minWidth: 920, minHeight: 650,
     show: false, title: 'JMComic',
     titleBarStyle: 'hidden', ...(isMac ? { trafficLightPosition: { x: 20, y: 19 } } : { titleBarOverlay: { height: 36 } }),
-    backgroundColor: queue.state.settings.theme === 'dark' ? '#161720' : '#f7f8fc',
+    ...(isMac ? { vibrancy: 'sidebar', visualEffectState: 'active', backgroundColor: '#00000000' }
+      : { backgroundColor: queue.state.settings.theme === 'dark' ? '#161720' : '#f7f8fc' }),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, nodeIntegration: false, contextIsolation: true },
   })
   setTheme(queue.state.settings.theme)
@@ -176,6 +236,7 @@ function createWindow() {
     ]).popup({ window: win })
   })
   win.once('ready-to-show', () => win?.show())
+  win.on('close', event => { if (moving) event.preventDefault() })
   win.on('closed', () => { win = null })
   win.loadURL(page)
 }
@@ -200,5 +261,8 @@ else {
     app.quit()
   })
   app.on('window-all-closed', () => { if (!isMac) app.quit() })
-  app.on('before-quit', () => queue?.shutdown())
+  app.on('before-quit', event => {
+    if (moving) event.preventDefault()
+    else queue?.shutdown()
+  })
 }

@@ -53,6 +53,22 @@ async function checkEmpty(page, app) {
 
 async function checkBooks(page, app) {
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+  await page.waitForFunction(() => document.querySelector('.mini-cover img')?.naturalWidth === 240)
+  const target = path.join(data, 'New Folder')
+  fs.mkdirSync(target)
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+  }, target)
+  await page.getByText('移动文件夹', { exact: true }).click()
+  await page.getByText('取消', { exact: true }).click()
+  assert(!fs.existsSync(path.join(target, 'JMComic')))
+  await page.getByText('移动文件夹', { exact: true }).click()
+  await page.getByText('确认移动').click()
+  await page.getByText('移动完成，下载目录已更新').waitFor()
+  const moved = JSON.parse(fs.readFileSync(file))
+  assert.equal(moved.settings.folder, path.join(target, 'JMComic'))
+  assert.equal(moved.tasks[0].directory, path.join(target, 'JMComic/JM123'))
+  assert(!fs.existsSync(path.join(data, '图片 100%/JM123')))
   await page.getByTitle('隐藏作品信息').click()
   await page.locator('.task h3').getByText('JM123').waitFor()
   assert.equal(await page.locator('.task img').count(), 0)
@@ -60,9 +76,9 @@ async function checkBooks(page, app) {
   await page.locator('.task h3').getByText('本地测试').waitFor()
   await page.getByTitle('收藏', { exact: true }).click()
   await page.getByText('我的收藏').click()
-  await page.waitForFunction(() => document.querySelector('.cover img')?.naturalWidth > 0)
+  await page.waitForFunction(() => document.querySelector('.cover img')?.naturalWidth === 240)
   await page.getByRole('button', { name: '阅读 本地测试' }).click()
-  await page.waitForFunction(() => document.querySelector('.canvas img')?.naturalWidth > 0)
+  await page.waitForFunction(() => document.querySelector('.canvas img')?.naturalWidth === 128)
   await page.keyboard.press('ArrowRight')
   await page.getByText('2 / 2').waitFor()
   await page.keyboard.press('Escape')
@@ -86,11 +102,14 @@ async function main() {
   const state = JSON.parse(fs.readFileSync(file))
   assert.equal(state.settings.format, 'webp')
   const directory = path.join(data, '图片 100%', 'JM123')
+  state.settings.folder = path.dirname(directory)
   const png = new Resvg(fs.readFileSync('desktop/assets/mark.svg')).render().asPng()
   for (const chapter of ['00001', '00002']) {
     fs.mkdirSync(path.join(directory, chapter), { recursive: true })
     fs.writeFileSync(path.join(directory, chapter, '00001.png'), png)
   }
+  const cover = new Resvg(fs.readFileSync('desktop/assets/mark.svg'), { fitTo: { mode: 'width', value: 240 } })
+  fs.writeFileSync(path.join(directory, 'cover.jpg'), cover.render().asPng())
   state.tasks.push({
     key: randomUUID(), id: '123', kind: 'album', directory, title: '本地测试', author: 'Test',
     status: 'done', page: 0, created: Date.now(), total: 2, done: 2, chapters: 2, size: png.length * 2,
@@ -98,8 +117,8 @@ async function main() {
   fs.writeFileSync(file, JSON.stringify(state))
   await launch(checkBooks)
   assert.equal(JSON.parse(fs.readFileSync(file)).tasks.length, 0)
-  assert(fs.existsSync(path.join(directory, '00001/00001.png')))
-  console.log('OK: startup, engine, batch validation, settings, privacy, library, reader, CBZ, removal')
+  assert(fs.existsSync(path.join(data, 'New Folder/JMComic/JM123/00001/00001.png')))
+  console.log('OK: startup, engine, batch validation, settings, relocation, covers, privacy, library, reader, CBZ, removal')
 }
 main().catch(err => { console.error(err); process.exitCode = 1 })
   .finally(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }))

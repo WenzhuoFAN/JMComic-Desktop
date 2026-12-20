@@ -2,10 +2,10 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   FolderOpen, ArrowDownToLine, LibraryBig, Heart, History, Settings, Moon, Sun,
-  HardDrive, CircleCheck, CircleAlert, ChevronRight, Folder, ListChecks, Palette, Info, Eye, EyeOff,
+  HardDrive, CircleCheck, CircleAlert, ChevronRight, Folder, ListChecks, Palette, Info, Eye, EyeOff, FolderInput, ArrowDown,
 } from 'lucide-react'
 import mark from '../assets/mark.svg'
-import { AppContext, useApp, jm, IconButton, Select, bytes } from './shared'
+import { AppContext, useApp, jm, IconButton, Select, bytes, Dialog } from './shared'
 import Downloads from './downloads'
 import { Library, Reader } from './library'
 import './style.css'
@@ -19,6 +19,52 @@ const nav = [
 ]
 const platforms = { darwin: 'mac', win32: 'win' }
 document.documentElement.className = platforms[jm.platform] || ''
+
+function MoveFolder() {
+  const { run, notify } = useApp()
+  const [plan, setPlan] = useState(null)
+  const [progress, setProgress] = useState(null)
+  const [preparing, setPreparing] = useState(false)
+  const busy = progress !== null
+  const prepare = () => run(async () => {
+    setPreparing(true)
+    try { setPlan(await jm.prepareMove()) }
+    finally { setPreparing(false) }
+  })
+  const confirm = () => run(async () => {
+    const cancel = jm.onProgress(setProgress)
+    setProgress(0)
+    try {
+      const { retained } = await jm.move(plan.token)
+      notify(retained ? '目录已更新，有文件仍保留在原位置，请检查' : '移动完成，下载目录已更新', retained)
+    } finally {
+      cancel()
+      setPlan(null)
+      setProgress(null)
+    }
+  })
+  return <>
+    <button className="move-folder" onClick={prepare} disabled={preparing}>
+      <FolderInput size={16} />{preparing ? '正在检查目录…' : '移动文件夹'}
+    </button>
+    {plan && <Dialog busy={busy} onClose={() => setPlan(null)} title={busy ? '正在移动文件夹' : '移动下载文件夹'}>
+      <div className="move-summary">
+        <div>当前位置<strong>{plan.source}</strong></div>
+        <ArrowDown size={16} />
+        <div>移动到<strong>{plan.destination}</strong></div>
+      </div>
+      <p>共 {plan.count} 个作品文件夹，{bytes(plan.bytes)}。移动后，书架和下载目录将同步更新。
+        {!plan.whole && '其他文件会保留在原目录。'}</p>
+      {busy ? <div className="progress-line">
+        <div className="bar"><b style={{ width: progress + '%' }} /></div>
+        <span>{progress < 100 ? progress + '%' : '正在完成迁移…'}</span>
+      </div> : <div className="dialog-actions">
+        <button className="secondary" onClick={() => setPlan(null)}>取消</button>
+        <button className="primary" onClick={confirm}>确认移动</button>
+      </div>}
+    </Dialog>}
+  </>
+}
 
 function Sidebar({ view, navigate, disk }) {
   const { tasks, settings, run } = useApp()
@@ -37,6 +83,7 @@ function Sidebar({ view, navigate, disk }) {
       <div className="bar"><b style={{ width: (1 - disk.free / disk.total) * 100 + '%' }}/></div>
       <span>可用 {bytes(disk.free)}</span>
     </button>}
+    <MoveFolder />
     <nav className="bottom-nav">{button(nav[4])}</nav>
   </aside>
 }

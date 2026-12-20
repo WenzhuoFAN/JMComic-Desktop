@@ -3,7 +3,7 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
-const { listPages, readPage, exportCbz, folderSize } = require('../main/library.cjs')
+const { listPages, readPage, readCover, exportCbz, folderSize } = require('../main/library.cjs')
 
 // Locally generated single-pixel images.
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR42mMIBQAAVwBWkstlwQAAAABJRU5ErkJggg==', 'base64')
@@ -38,6 +38,18 @@ test('only numbered image pages participate in chapter order and byte counts', a
   }
 })
 
+test('the optional book cover uses its actual image type and stays outside the reading order', async t => {
+  const { book } = await fixture(t, { '1/1.jpg': jpg, '1/cover.jpg': gif })
+  const cover = path.join(book, 'cover.jpg')
+  await assert.rejects(readCover(book))
+  await fs.writeFile(cover, 'invalid image data')
+  await assert.rejects(readCover(book))
+  await fs.writeFile(cover, webp)
+  assert.deepEqual(await readCover(book), { data: webp, mime: 'image/webp' })
+  assert.deepEqual(await listPages(book), ['1/1.jpg'])
+  await assert.rejects(readPage(book, 'cover.jpg'))
+})
+
 test('page paths cannot request arbitrary files on either platform', async t => {
   const { root, book } = await fixture(t, { '1/1.txt': png, '1/2.jpg': 'oops', '1/3.png': png })
   await fs.writeFile(path.join(root, '4.png'), png)
@@ -48,7 +60,7 @@ test('page paths cannot request arbitrary files on either platform', async t => 
 })
 
 test('linked pages, chapters and book roots are never followed', async t => {
-  const { root, book } = await fixture(t, { '1/1.png': png })
+  const { root, book } = await fixture(t, { '1/1.png': png, 'cover.jpg': jpg })
   const outside = path.join(root, 'external')
   const linked = path.join(root, 'alias')
   await fs.mkdir(outside)
@@ -57,21 +69,25 @@ test('linked pages, chapters and book roots are never followed', async t => {
   await fs.symlink(book, linked, 'junction')
   await assert.rejects(listPages(linked))
   await assert.rejects(readPage(linked, '1/1.png'))
+  await assert.rejects(readCover(linked))
   await assert.rejects(readPage(book, '2/1.png'))
+  await fs.unlink(path.join(book, 'cover.jpg'))
   try {
     await fs.symlink(path.join(outside, '1.png'), path.join(book, '1/2.png'), 'file')
+    await fs.symlink(path.join(outside, '1.png'), path.join(book, 'cover.jpg'), 'file')
   } catch (error) {
     // Windows without Developer Mode can create directory junctions but not file links.
     if (error.code !== 'EPERM' || process.platform !== 'win32') throw error
   }
   await assert.rejects(readPage(book, '1/2.png'))
+  await assert.rejects(readCover(book))
   assert.deepEqual(await listPages(book), ['1/1.png'])
   assert.equal(await folderSize(book), png.length)
 })
 
 test('CBZ stores only the sorted original images and replaces an approved destination', async t => {
   const { destination, book } = await fixture(t, {
-    '10/2.png': png, '2/10.jpg': jpg, '2/2.gif': gif, '2/.jm-a.png': png
+    '10/2.png': png, '2/10.jpg': jpg, '2/2.gif': gif, '2/.jm-a.png': png, 'cover.jpg': webp
   })
   await fs.writeFile(destination, 'old')
   assert.equal(await exportCbz(book, destination), 3)
