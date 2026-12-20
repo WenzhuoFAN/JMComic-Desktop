@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url')
 const { Queue, runWorker, checkWorker } = require('./queue.cjs')
 const { listPages, readPage, readCover, exportCbz, folderSize } = require('./library.cjs')
 const { planMove, moveLibrary } = require('./move.cjs')
+const { checkUpdate, downloadUpdate, verifyUpdate } = require('./update.cjs')
 const { randomUUID } = require('node:crypto')
 
 const isMac = process.platform === 'darwin'
@@ -78,8 +79,58 @@ async function servePage(request) {
 }
 
 function checkIdle() {
-  if (queue.active.size || queue.state.tasks.some(t => t.status === 'queued')) throw Error('请先暂停所有下载，再移动文件夹')
-  if (exportsInProgress.size) throw Error('请等待导出完成，再移动文件夹')
+  if (queue.active.size || queue.state.tasks.some(t => t.status === 'queued')) throw Error('请先暂停所有下载，再继续操作')
+  if (exportsInProgress.size) throw Error('请等待导出完成，再继续操作')
+}
+
+function setupUpdates() {
+  let release, file, busy = false
+  let progress = null
+  const publish = value => {
+    if (progress === value) return
+    progress = value
+    if (win && !win.isDestroyed()) win.webContents.send('jm:download-progress', value)
+  }
+  handle('releases', () => shell.openExternal('https://github.com/WenzhuoFAN/JMComic-Desktop/releases'))
+  handle('checkUpdate', async () => {
+    if (busy) throw Error('正在处理更新，请稍候')
+    busy = true
+    try {
+      const latest = await checkUpdate(app.getVersion(), process.platform, process.arch)
+      if (latest.asset?.digest !== release?.asset?.digest) file = undefined
+      release = latest
+      return { available: latest.available, version: latest.version, notes: latest.notes,
+        size: latest.asset?.size, downloaded: Boolean(file) }
+    } finally { busy = false }
+  })
+  handle('downloadUpdate', async () => {
+    if (busy || !release?.available || !release.asset) throw Error('请先检查可用版本')
+    busy = true
+    publish(0)
+    try {
+      file = await downloadUpdate(release.asset, path.join(app.getPath('temp'), 'JMComic-updates'), publish)
+    } finally { busy = false; publish(null) }
+  })
+  handle('installUpdate', async () => {
+    if (busy || !release?.available || !release.asset || !file) throw Error('请先下载安装包')
+    checkIdle()
+    busy = true
+    try {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question', title: '安装更新', message: '安装 JMComic ' + release.version + '？',
+        detail: isMac ? 'JMComic 将退出。请在打开的磁盘映像中，将新版拖入「应用程序」并替换旧版。'
+          : 'JMComic 将退出。请按安装向导完成更新。',
+        buttons: ['打开安装包并退出', '取消'], cancelId: 1, defaultId: 0,
+      })
+      if (response !== 0) return
+      try { await verifyUpdate(release.asset, file) }
+      catch { file = undefined; throw Error('安装包不可用，请重新检查并下载') }
+      checkIdle()
+      if (moving) throw Error('正在移动文件夹，请稍候')
+      if (await shell.openPath(file)) throw Error('无法打开安装包，请从发行页手动下载')
+      app.quit()
+    } finally { busy = false }
+  })
 }
 
 function setupMoves() {
@@ -146,6 +197,7 @@ function setup() {
   })
   protocol.handle('jm-page', servePage)
   setupMoves()
+  setupUpdates()
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(false))
   handle('state', () => ({ ...queue.state, version: app.getVersion() }))
   handle('check', async () => {

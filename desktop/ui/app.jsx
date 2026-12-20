@@ -8,6 +8,7 @@ import mark from '../assets/mark.svg'
 import { AppContext, useApp, jm, IconButton, Select, bytes, Dialog } from './shared'
 import Downloads from './downloads'
 import { Library, Reader } from './library'
+import { Updates, useUpdates } from './updates'
 import './style.css'
 
 const nav = [
@@ -100,6 +101,7 @@ function SettingsPage() {
     options={Array.from({ length: max }, (_, i) => [i + 1, i + 1 + ' ' + (key === 'threads' ? '线程' : '个任务')])}
     onChange={v => update({ [key]: Number(v) })} />
   return <section className="settings">
+    <Updates />
     <h2><Folder size={18} />文件保存</h2>
     <div className="panel">
       <Setting title="下载目录" text={settings.folder}>
@@ -137,6 +139,7 @@ function App() {
   const [view, setView] = useState('downloads')
   const [reader, setReader] = useState(null)
   const [toast, setToast] = useState(null)
+  const updates = useUpdates()
   const timer = useRef(null)
   const notify = (message, error = false) => {
     clearTimeout(timer.current)
@@ -167,7 +170,7 @@ function App() {
   const { settings } = state
   const dark = settings.theme === 'dark'
   const value = {
-    ...state, run, notify, engine,
+    ...state, run, notify, engine, updates,
     tasks: settings.privacy ? state.tasks.map(t => ({ ...t, title: '', author: '', private: true })) : state.tasks,
     action: (...args) => run(() => jm.action(...args)),
     update: patch => run(() => jm.settings(patch)),

@@ -282,3 +282,11 @@ dialog { app-region: no-drag; }
   .mac main, .mac body { background: var(--bg); }
   .mac aside, .mac .panel { background: var(--panel); }
 }
+.update-tools, .update-details span { display: flex; align-items: center; gap: 14px; }
+.update-tools button.release-page { color: var(--text); min-width: auto; font-size: 13px; gap: 2px; }
+.update-tools button.release-page:hover { color: var(--accent); }
+.updates .update-error { color: var(--red); }
+.update-details { padding: 16px 0; border-top: 1px solid var(--line); }
+.update-details .notes { background: var(--surface); border-radius: 10px; padding: 15px; line-height: 1.75; margin: 0 0 14px; color: var(--text); white-space: pre-wrap; overflow-y: auto; max-height: 170px; user-select: text; overflow-wrap: anywhere; }
+.update-details span { color: var(--text); font-size: 13px; gap: 6px; }
+.update-details span svg { color: var(--ok); }

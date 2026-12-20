@@ -10,6 +10,13 @@ contextBridge.exposeInMainWorld('jm', {
   pick: call('pick'), open: call('open'), add: call('add'), action: call('action'),
   pages: call('pages'), export: call('export'), check: call('check'),
   paste: call('paste'),
+  checkUpdate: call('checkUpdate'), downloadUpdate: call('downloadUpdate'),
+  installUpdate: call('installUpdate'), releases: call('releases'),
+  onDownload(callback) {
+    const handler = (_, value) => callback(value)
+    ipcRenderer.on('jm:download-progress', handler)
+    return () => ipcRenderer.removeListener('jm:download-progress', handler)
+  },
   prepareMove: call('prepareMove'), move: call('move'),
   onProgress(callback) {
     const handler = (_, value) => callback(value)

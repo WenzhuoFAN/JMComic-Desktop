@@ -1,6 +1,16 @@
 name: Desktop builds
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: '在 main 构建、测试通过后发布 GitHub 正式版'
+        type: boolean
+        default: false
+      release_notes:
+        description: '公开更新说明（可选，支持多行 Markdown，请勿填入任何隐私或凭据）'
+        type: string
+        required: false
+        default: ''
   push:
     branches: [main]
     paths:
@@ -73,3 +83,86 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true && needs.package.result == 'success'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: desktop-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      # No checkout or running project code in this job. Both downloads are
+      # restricted to the current run, each in its own directory.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: JMComic-mac
+          path: installers/mac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: JMComic-win
+          path: installers/win
+      - name: Validate installers and publish a new release
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+
+          def api(endpoint, *args):
+              return subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/{endpoint}", *args], text=True
+              )
+
+          manifest = api(f"contents/package.json?ref={sha}", "-H", "Accept: application/vnd.github.raw+json")
+          version = json.loads(manifest).get("version")
+          number = r"(?:0|[1-9][0-9]*)"
+          if not isinstance(version, str) or not re.fullmatch(rf"{number}\.{number}\.{number}", version):
+              raise SystemExit("package.json.version 必须为正式版 X.Y.Z")
+          tag = "v" + version
+          installers = [
+              Path("installers/mac") / f"JMComic-{version}-macOS-arm64.dmg",
+              Path("installers/win") / f"JMComic-{version}-Windows-x64-Setup.exe",
+          ]
+          sums = []
+          for file in installers:
+              if (file.parent.is_symlink() or list(file.parent.iterdir()) != [file] or
+                      file.is_symlink() or not file.is_file() or not file.stat().st_size):
+                  raise SystemExit(f"应仅包含一个非空安装包 {file.name}")
+              with file.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              sums.append(f"{digest}  {file.name}\n")
+          checksums = Path("SHA256SUMS.txt")
+          checksums.write_text("".join(sums), encoding="ascii")
+
+          # Read untrusted input as data, never as part of a shell command or
+          # script. Do not generate release text from commits or build logs.
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+          notes = (event["inputs"].get("release_notes") or "").strip()
+          if not notes:
+              notes = f"JMComic {tag} 适用于 macOS（Apple 芯片）和 Windows x64。"
+              notes += "\n\n安装包的 SHA-256 校验值见附件 SHA256SUMS.txt。\n"
+
+          # Listing all pages with write access also checks unpublished drafts.
+          releases = api("releases?per_page=100", "--paginate", "--jq", ".[].tag_name")
+          if tag in releases.splitlines():
+              raise SystemExit(f"{tag} 已有发行版或草稿，禁止覆盖")
+          refs = api(f"git/matching-refs/tags/{tag}", "--jq", ".[].ref")
+          if f"refs/tags/{tag}" in refs.splitlines():
+              raise SystemExit(f"{tag} 标签已存在，禁止复用")
+          subprocess.run([
+              "gh", "release", "create", tag, "--repo", repo, "--target", sha,
+              "--title", f"JMComic {tag}", "--notes-file", "-", "--latest",
+              *installers, checksums,
+          ], input=notes, text=True, check=True)

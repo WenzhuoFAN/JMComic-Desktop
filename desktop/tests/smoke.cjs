@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
 const { Resvg } = require('@resvg/resvg-js')
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'jm-smoke-'))
@@ -41,6 +41,7 @@ async function checkEmpty(page, app) {
   await page.locator('html[data-theme=dark]').waitFor()
   await page.getByText('设置', { exact: true }).click()
   await page.getByText(/自检通过/).waitFor()
+  await checkUpdates(page, app)
   await page.getByLabel('图片格式').selectOption('webp')
   await page.getByLabel('并行任务').selectOption('1')
   await page.waitForFunction(async () => (await window.jm.state()).settings.parallel === 1)
@@ -49,6 +50,40 @@ async function checkEmpty(page, app) {
   await page.getByText('下载中心', { exact: true }).first().click()
   await page.locator('.hero').waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.page').scrollHeight <= innerHeight))
+}
+
+async function checkUpdates(page, app) {
+  const body = 'offline test package'
+  const digest = 'sha256:' + createHash('sha256').update(body).digest('hex')
+  const suffix = process.platform === 'win32' ? 'Windows-x64-Setup.exe' : 'macOS-' + process.arch + '.dmg'
+  await app.evaluate(({ app, dialog }, { data, body, digest, suffix }) => {
+    app.setPath('temp', data)
+    const repo = 'https://github.com/WenzhuoFAN/JMComic-Desktop/releases'
+    const name = 'JMComic-9999.0.0-' + suffix
+    const download = repo + '/download/v9999.0.0/' + name
+    let checked = false
+    globalThis.fetch = async url => {
+      if (String(url) === download) return new Response(body, { headers: { 'content-length': String(body.length) } })
+      if (!String(url).endsWith('/JMComic-Desktop/releases/latest')) throw Error('unexpected request')
+      const tag = checked ? 'v9999.0.0' : 'v' + app.getVersion()
+      checked = true
+      return Response.json({
+        draft: false, prerelease: false, tag_name: tag, html_url: repo + '/tag/' + tag, body: '离线测试版本',
+        assets: [{ name, state: 'uploaded', size: body.length, digest, browser_download_url: download }],
+      })
+    }
+    // No installer is launched in the test.
+    dialog.showMessageBox = async () => { globalThis.installPrompt = true; return { response: 1 } }
+  }, { data, body, digest, suffix })
+  await page.getByText('检查更新', { exact: true }).click()
+  await page.getByText('已是最新版本').waitFor()
+  await page.getByText('检查更新', { exact: true }).click()
+  await page.getByText('离线测试版本').waitFor()
+  await page.getByText('下载更新', { exact: true }).click()
+  await page.getByText(/安装包已通过 SHA-256 校验/).waitFor()
+  await page.getByText('安装更新', { exact: true }).click()
+  await page.locator('.update-details button:enabled').waitFor()
+  assert(await app.evaluate(() => globalThis.installPrompt))
 }
 
 async function checkBooks(page, app) {
@@ -118,7 +153,7 @@ async function main() {
   await launch(checkBooks)
   assert.equal(JSON.parse(fs.readFileSync(file)).tasks.length, 0)
   assert(fs.existsSync(path.join(data, 'New Folder/JMComic/JM123/00001/00001.png')))
-  console.log('OK: startup, engine, batch validation, settings, relocation, covers, privacy, library, reader, CBZ, removal')
+  console.log('OK: startup, engine, batch validation, settings, updates, relocation, covers, privacy, library, reader, CBZ, removal')
 }
 main().catch(err => { console.error(err); process.exitCode = 1 })
   .finally(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }))
